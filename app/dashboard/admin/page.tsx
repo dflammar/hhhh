@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { auth, db } from "@/lib/firebase";
-import { getUserProfile, generateActivationCode, getAllTenants, renewTenant, getEmployeesByTenant, getMonthlyPayrollData } from "@/lib/firestore";
+import { getUserProfile, generateActivationCode, getAllTenants, renewTenant, getEmployeesByTenant, getMonthlyPayrollData, updateMaxEmployees } from "@/lib/firestore";
 import { useRouter } from "next/navigation";
 import { ShieldAlert, Plus, Ticket, Building2, LogOut, Loader2, RefreshCw, AlertTriangle, CheckCircle, Calendar, Users, DollarSign, X, Clock, Eye } from "lucide-react";
 import { signOut } from "firebase/auth";
@@ -360,11 +360,26 @@ export default function AdminDashboard() {
                                         <p className="text-3xl font-bold">{totalHours.toFixed(1)}</p>
                                     </div>
                                     <div className="bg-slate-700/50 rounded-xl p-4">
-                                        <div className="flex items-center gap-3 mb-2">
-                                            <DollarSign className="h-5 w-5 text-yellow-400" />
-                                            <span className="text-slate-400 text-sm">إجمالي الرواتب (هذا الشهر)</span>
+                                        <div className="flex items-center justify-between mb-2">
+                                            <div className="flex items-center gap-3">
+                                                <ShieldAlert className="h-5 w-5 text-purple-400" />
+                                                <span className="text-slate-400 text-sm">حد الموظفين</span>
+                                            </div>
+                                            <button
+                                                onClick={async () => {
+                                                    const newLimit = prompt("أدخل الحد الأقصى الجديد للموظفين:", selectedCompany.maxEmployees || 15);
+                                                    if (newLimit && !isNaN(parseInt(newLimit))) {
+                                                        await updateMaxEmployees(selectedCompany.id, parseInt(newLimit));
+                                                        setSelectedCompany({ ...selectedCompany, maxEmployees: parseInt(newLimit) });
+                                                        fetchData();
+                                                    }
+                                                }}
+                                                className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded font-bold"
+                                            >
+                                                تعديل
+                                            </button>
                                         </div>
-                                        <p className="text-3xl font-bold">{totalPayroll.toFixed(2)} ج.م</p>
+                                        <p className="text-3xl font-bold">{selectedCompany.maxEmployees || 15}</p>
                                     </div>
                                 </div>
 

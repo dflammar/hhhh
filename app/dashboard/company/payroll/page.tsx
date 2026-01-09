@@ -17,9 +17,10 @@ export default function PayrollPage() {
     const router = useRouter();
 
     useEffect(() => {
-        const fetchData = async () => {
-            if (auth.currentUser) {
-                const userProfile = await getUserProfile(auth.currentUser.uid);
+        // Use onAuthStateChanged to properly handle auth persistence
+        const unsubscribe = auth.onAuthStateChanged(async (user) => {
+            if (user) {
+                const userProfile = await getUserProfile(user.uid);
                 if (userProfile?.role !== 'company_manager') {
                     router.push("/dashboard/employee");
                     return;
@@ -56,9 +57,10 @@ export default function PayrollPage() {
             } else {
                 router.push("/login");
             }
-        };
-        fetchData();
-    }, [router]);
+        });
+
+        return () => unsubscribe();
+    }, [router, selectedMonth, selectedYear]);
 
     useEffect(() => {
         if (profile?.tenantId) {

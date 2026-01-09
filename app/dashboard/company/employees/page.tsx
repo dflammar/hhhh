@@ -26,9 +26,10 @@ export default function EmployeesPage() {
     });
 
     useEffect(() => {
-        const fetchData = async () => {
-            if (auth.currentUser) {
-                const userProfile = await getUserProfile(auth.currentUser.uid);
+        // Use onAuthStateChanged to properly handle auth persistence
+        const unsubscribe = auth.onAuthStateChanged(async (user) => {
+            if (user) {
+                const userProfile = await getUserProfile(user.uid);
                 if (userProfile?.role !== 'company_manager') {
                     router.push("/login");
                     return;
@@ -66,8 +67,9 @@ export default function EmployeesPage() {
             } else {
                 router.push("/login");
             }
-        };
-        fetchData();
+        });
+
+        return () => unsubscribe();
     }, [router]);
 
     const loadEmployees = async (tenantId: string) => {

@@ -19,6 +19,7 @@ export interface Tenant {
     name: string;
     isActive: boolean;
     activationCode: string;
+    maxEmployees: number; // Maximum number of employees allowed
     createdAt: any;
 }
 
@@ -59,6 +60,7 @@ export const createTenant = async (tenantId: string, name: string) => {
         id: tenantId,
         name,
         isActive: false, // Must be activated via code
+        maxEmployees: 15, // Default limit
         createdAt: serverTimestamp(),
     });
 };
@@ -151,6 +153,44 @@ export const renewTenant = async (tenantId: string) => {
     });
 };
 
+// Update max employees limit (Admin only)
+export const updateMaxEmployees = async (tenantId: string, maxEmployees: number) => {
+    await updateDoc(doc(db, "tenants", tenantId), {
+        maxEmployees,
+    });
+};
+
+// Get currently present employees (checked in but not checked out)
+export const getCurrentlyPresentEmployees = async (tenantId: string) => {
+    const attendanceQuery = query(
+        collection(db, "attendance"),
+        where("tenantId", "==", tenantId)
+    );
+    const snapshot = await getDocs(attendanceQuery);
+    const records = snapshot.docs.map(doc => doc.data());
+
+    // Sort by timestamp
+    records.sort((a: any, b: any) => {
+        const timeA = a.timestamp?.toMillis?.() || 0;
+        const timeB = b.timestamp?.toMillis?.() || 0;
+        return timeA - timeB;
+    });
+
+    // Track last action per employee
+    const employeeStatus: { [key: string]: any } = {};
+
+    for (const record of records) {
+        employeeStatus[record.userId] = record;
+    }
+
+    // Filter only those currently checked in
+    const presentEmployees = Object.values(employeeStatus).filter(
+        (record: any) => record.type === 'in'
+    );
+
+    return presentEmployees;
+};
+
 // --- Employee Management Functions ---
 export const addEmployee = async (tenantId: string, employeeData: {
     name: string;
@@ -158,6 +198,18 @@ export const addEmployee = async (tenantId: string, employeeData: {
     hourlyRate: number;
     uid: string;
 }) => {
+    // Check employee limit
+    const tenantDoc = await getDoc(doc(db, "tenants", tenantId));
+    if (tenantDoc.exists()) {
+        const tenantData = tenantDoc.data();
+        const currentEmployees = await getEmployeesByTenant(tenantId);
+        const activeCount = currentEmployees.filter((e: any) => !e.isDeleted).length;
+
+        if (activeCount >= (tenantData.maxEmployees || 15)) {
+            throw new Error(`لقد وصلت للحد الأقصى من الموظفين (${tenantData.maxEmployees || 15}). تواصل مع الدعم لزيادة العدد.`);
+        }
+    }
+
     await setDoc(doc(db, "users", employeeData.uid), {
         uid: employeeData.uid,
         email: employeeData.email,

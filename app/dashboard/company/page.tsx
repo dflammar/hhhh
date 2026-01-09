@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { Clock, Users, Calendar, LogOut, AlertTriangle, MessageCircle, TrendingUp, DollarSign, UserCheck, Sparkles } from "lucide-react";
+import { Clock, Users, Calendar, LogOut, AlertTriangle, MessageCircle, TrendingUp, DollarSign, UserCheck, Sparkles, UserMinus } from "lucide-react";
 import { auth, db } from "@/lib/firebase";
-import { getUserProfile, getTenantAttendance, getEmployeesByTenant } from "@/lib/firestore";
+import { getUserProfile, getTenantAttendance, getEmployeesByTenant, getCurrentlyPresentEmployees, markAttendance } from "@/lib/firestore";
 import { useRouter } from "next/navigation";
 import { signOut } from "firebase/auth";
 import { collection, query, where, onSnapshot, doc, getDoc } from "firebase/firestore";
@@ -18,6 +18,7 @@ export default function CompanyDashboard() {
     const [profile, setProfile] = useState<any>(null);
     const [tenant, setTenant] = useState<any>(null);
     const [attendance, setAttendance] = useState<any[]>([]);
+    const [presentEmployees, setPresentEmployees] = useState<any[]>([]);
     const [subscriptionStatus, setSubscriptionStatus] = useState<'loading' | 'active' | 'inactive' | 'expired'>('loading');
     const [daysRemaining, setDaysRemaining] = useState(0);
     const router = useRouter();
@@ -31,9 +32,10 @@ export default function CompanyDashboard() {
     });
 
     useEffect(() => {
-        const fetchData = async () => {
-            if (auth.currentUser) {
-                const userProfile = await getUserProfile(auth.currentUser.uid);
+        // Use onAuthStateChanged to properly handle auth persistence
+        const unsubscribe = auth.onAuthStateChanged(async (user) => {
+            if (user) {
+                const userProfile = await getUserProfile(user.uid);
                 if (userProfile?.role !== 'company_manager') {
                     router.push("/login");
                     return;
@@ -65,15 +67,14 @@ export default function CompanyDashboard() {
                                 setDaysRemaining(Math.ceil(diff / (1000 * 60 * 60 * 24)));
                                 setSubscriptionStatus('active');
                             }
+
+                            // Fetch initial data
+                            await fetchTodayStats(userProfile.tenantId);
+                            const logs = await getTenantAttendance(userProfile.tenantId);
+                            setAttendance(logs.slice(0, 10));
                         } else {
                             setSubscriptionStatus('inactive');
-                            return;
                         }
-
-                        // Fetch initial data
-                        await fetchTodayStats(userProfile.tenantId);
-                        const logs = await getTenantAttendance(userProfile.tenantId);
-                        setAttendance(logs.slice(0, 10));
                     } else {
                         setSubscriptionStatus('inactive');
                     }
@@ -83,8 +84,9 @@ export default function CompanyDashboard() {
             } else {
                 router.push("/login");
             }
-        };
-        fetchData();
+        });
+
+        return () => unsubscribe();
     }, [router]);
 
     const fetchTodayStats = async (tenantId: string) => {
@@ -164,7 +166,7 @@ export default function CompanyDashboard() {
             where("tenantId", "==", profile.tenantId)
         );
 
-        const unsubscribe = onSnapshot(q, (snapshot) => {
+        const unsubscribe = onSnapshot(q, async (snapshot) => {
             const logs = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
             logs.sort((a: any, b: any) => {
                 if (!a.timestamp || !b.timestamp) return 0;
@@ -173,7 +175,11 @@ export default function CompanyDashboard() {
             setAttendance(logs.slice(0, 10));
 
             // Refresh today's stats
-            fetchTodayStats(profile.tenantId);
+            await fetchTodayStats(profile.tenantId);
+
+            // Fetch currently present employees
+            const present = await getCurrentlyPresentEmployees(profile.tenantId);
+            setPresentEmployees(present);
         });
 
         return () => unsubscribe();
@@ -210,6 +216,16 @@ export default function CompanyDashboard() {
     const openWhatsApp = () => {
         const message = encodeURIComponent(`مرحباً، أرغب في الحصول على كود تفعيل جديد لنظام ساعة العمل.\nاسم الشركة: ${tenant?.name || profile?.name || 'غير محدد'}`);
         window.open(`https://wa.me/${WHATSAPP_NUMBER}?text=${message}`, '_blank');
+    };
+
+    const handleManualCheckout = async (userId: string, userName: string) => {
+        if (!profile?.tenantId) return;
+        try {
+            await markAttendance(userId, profile.tenantId, userName, 'out');
+            // Real-time listener will update the list automatically
+        } catch (error) {
+            console.error("Error checking out employee:", error);
+        }
     };
 
     // Loading
@@ -419,6 +435,53 @@ export default function CompanyDashboard() {
                                 ))
                             )}
                         </div>
+                    </div>
+                </div>
+
+                {/* Currently Present Employees */}
+                <div className="mt-8 bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8">
+                    <div className="flex items-center justify-between mb-6">
+                        <div>
+                            <h2 className="text-2xl font-bold text-white">المتواجدون حالياً</h2>
+                            <p className="text-slate-400">قائمة بالموظفين الذين سجلوا حضور ولم يسجلوا انصراف بعد</p>
+                        </div>
+                        <div className="bg-green-500/20 text-green-400 px-4 py-2 rounded-full text-sm font-bold flex items-center gap-2">
+                            <Users className="h-4 w-4" />
+                            {presentEmployees.length} متواجد
+                        </div>
+                    </div>
+
+                    <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {presentEmployees.length === 0 ? (
+                            <div className="col-span-full text-center py-12 bg-white/5 rounded-2xl border border-dashed border-white/10">
+                                <UserCheck className="h-12 w-12 text-slate-600 mx-auto mb-3" />
+                                <p className="text-slate-500 text-lg">لا يوجد موظفين متواجدين حالياً</p>
+                            </div>
+                        ) : (
+                            presentEmployees.map((emp, i) => (
+                                <div key={i} className="bg-white/10 border border-white/10 rounded-2xl p-5 flex items-center justify-between group hover:bg-white/15 transition-all">
+                                    <div className="flex items-center gap-4">
+                                        <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-500 rounded-xl flex items-center justify-center text-white font-bold shadow-lg">
+                                            {emp.userName?.charAt(0) || '?'}
+                                        </div>
+                                        <div>
+                                            <h4 className="text-white font-bold">{emp.userName}</h4>
+                                            <div className="flex items-center gap-1 text-slate-400 text-xs mt-1 font-ltr">
+                                                <Clock className="h-3 w-3" />
+                                                {emp.timestamp?.toDate?.().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) || 'غير معروف'}
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => handleManualCheckout(emp.userId, emp.userName)}
+                                        className="p-3 bg-red-500/10 text-red-400 hover:bg-red-500 hover:text-white rounded-xl transition-all opacity-0 group-hover:opacity-100 shadow-lg shadow-red-500/20"
+                                        title="تسجيل انصراف يدوي"
+                                    >
+                                        <UserMinus className="h-5 w-5" />
+                                    </button>
+                                </div>
+                            ))
+                        )}
                     </div>
                 </div>
 
